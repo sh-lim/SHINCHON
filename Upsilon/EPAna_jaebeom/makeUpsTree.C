@@ -30,6 +30,92 @@
 
 using namespace std;
 
+double determinant(double a11, double a12, double a13,
+                   double a21, double a22, double a23,
+                   double a31, double a32, double a33) {
+    return a11 * (a22 * a33 - a23 * a32)
+         - a12 * (a21 * a33 - a23 * a31)
+         + a13 * (a21 * a32 - a22 * a31);
+}
+
+double findQuadraticEquationAndPredict(double x1, double x2, double x3, double y1, double y2, double y3, double x_pred) {
+    if (x1 == x2 || x2 == x3 || x1 == x3) {
+        return -999;
+    }
+
+    double D = determinant(
+        x1 * x1, x1, 1,
+        x2 * x2, x2, 1,
+        x3 * x3, x3, 1
+    );
+
+    if (D == 0) {
+        return -999;
+    }
+
+    double Da = determinant(
+        y1, x1, 1,
+        y2, x2, 1,
+        y3, x3, 1
+    );
+
+    double Db = determinant(
+        x1 * x1, y1, 1,
+        x2 * x2, y2, 1,
+        x3 * x3, y3, 1
+    );
+
+    double Dc = determinant(
+        x1 * x1, x1, y1,
+        x2 * x2, x2, y2,
+        x3 * x3, x3, y3
+    );
+
+    double a = Da / D;
+    double b = Db / D;
+    double c = Dc / D;
+
+    double y_pred = a * x_pred * x_pred + b * x_pred + c;
+    return y_pred;
+}
+
+double findLinearEquationAndPredict(double x1, double x2, double y1, double y2, double x_pred) {
+    if (x1 == x2) {
+        return -999;
+    }
+
+    double m = (y2 - y1) / (x2 - x1);
+    double c = y1 - m * x1;
+
+    double y_pred = m * x_pred + c;
+    return y_pred;
+}
+
+TFile* fdissCC;
+
+double estimateTW(double p, double t, double beneTg = 640){
+ const int nstat = 3;
+ double bene[nstat] = {
+    1100, 530, 200 };
+
+ TH2D* hDiss[nstat];
+ for(int i=0;i<nstat;i++){
+    hDiss[i] = (TH2D*)fdissCC->Get(Form("hDiss%dS",i+1));
+ }
+
+ double res;
+ if (beneTg > bene[1]) { // J/psi
+    res = findLinearEquationAndPredict(bene[0], bene[1],
+        hDiss[0]->Interpolate(t, p), hDiss[1]->Interpolate(t, p), beneTg);
+ } else if (beneTg < bene[2]) { // psi(2S)
+    res = findQuadraticEquationAndPredict(bene[0], bene[1], bene[2],
+        hDiss[0]->Interpolate(t, p), hDiss[1]->Interpolate(t, p), hDiss[2]->Interpolate(t, p),
+        beneTg);
+ }
+ return res;
+}
+
+
 double getMom(double v, double m){
   double mom = m*v / sqrt(1-v*v);
   return mom;
@@ -38,10 +124,6 @@ double getMom(double v, double m){
 double getGamma(double v){
   double gamma = 1 / sqrt(1-v*v);
   return gamma;
-}
-
-double Np2Nc(int Npart){
- return 0.00438958*pow(Npart,2) + 1.49323*Npart - 10.5474;
 }
 
 Double_t fTsallis_v2(Double_t *x, Double_t *fpar){
@@ -78,9 +160,9 @@ void makeUpsTree( string Collision_system, int kInitPos = 1, int runId=0, int st
   const bool bPreQGP = true;
   bool bPreRES = false;
   if( studyBIT&2 ) bPreRES = true;
-  bool IsAuAuTrento = false;
-  if( Collision_system.find("AuAu") != string::npos &&
-    Collision_system.find("trento") != string::npos) IsAuAuTrento = true;
+  bool IsInitbyTrento = false;
+  if( Collision_system.find("pPb") == string::npos &&
+    Collision_system.find("trento") != string::npos) IsInitbyTrento = true;
 
   const float PreHydroTempRatio = 1.20;
 
@@ -95,22 +177,42 @@ void makeUpsTree( string Collision_system, int kInitPos = 1, int runId=0, int st
   const float const_hbarc = 197.5; //MeV fm
   const int nstates = 3;
 
-  const float const_mY[nstates] = {
+  float const_mY[nstates] = {
 	9.46 ,10.02, 10.36 }; //GeV
   float const_tau0Y[nstates] = {
 	0.5, 1.0, 1.5 }; //fm/c
+
+  if( studyBIT&8 ){
+	const_mY[0] = 3.0969;
+	const_mY[1] = 3.6861;
+
+    const_tau0Y[0] = 1.0;
+    const_tau0Y[1] = 1.0;
+  }
+
+ float beneBB[nstates] = {
+    1100, 530, 200 };
+
+ float beneCC[nstates] = {
+    640, 50, -1 }; 
+
   if( studyBIT&1 ){
     for(int i=0;i<nstates;i++){
 		const_tau0Y[i] = tform*(1.+i);
+		cout << "const_tau0Y[i]: " << const_tau0Y[i] << endl;
 	}
   }
 
-  const float const_TmaxY[nstates] = {
+  float const_TmaxY[nstates] = {
 	600.0, 240.0, 190.0}; //MeV
+  if( studyBIT&8 ){
+    const_TmaxY[0] = 300.;
+	const_TmaxY[1] = 180.;
+  }
   const float const_slope_forAuAuPt[nstates] = {
 	1.40, 1.51, 1.51 };
 
-  const int nSAMP = 100; //times Ncoll
+  const int nSAMP = 1000; //times Ncoll
 
   const float npartmax = 450;
   const float Tf = 170.0;
@@ -238,6 +340,9 @@ void makeUpsTree( string Collision_system, int kInitPos = 1, int runId=0, int st
 
   fdata.close();
 
+  if( studyBIT&8 ){
+    fdissCC = new TFile("/alice/data/junleekim/SHINCHON/DissConst/TW_2d_out.root","read");
+  }
 
 /*
   TCanvas *c0;
@@ -347,7 +452,15 @@ void makeUpsTree( string Collision_system, int kInitPos = 1, int runId=0, int st
 	  else if( Collision_system.find("p1") != string::npos ){
 		infileGlauber = new TFile(Form("/alice/data/junleekim/SHINCHON/MCGlauber/outfile_AuAu_p1.root"),"read");
 	  }
-	} 
+	}
+	else if( Collision_system.find("PbPb") != string::npos ){
+	  if( Collision_system.find("p0") != string::npos ){
+        infileGlauber = new TFile(Form("/alice/data/junleekim/SHINCHON/MCGlauber/outfile_PbPb_p0.root"),"read");
+      }
+      else if( Collision_system.find("p1") != string::npos ){
+        infileGlauber = new TFile(Form("/alice/data/junleekim/SHINCHON/MCGlauber/outfile_PbPb_p1.root"),"read");
+      }
+	}
   }
   else{
     infileGlauber = new TFile(Form("../%s",GlbFileName.c_str()),"read");
@@ -360,18 +473,18 @@ void makeUpsTree( string Collision_system, int kInitPos = 1, int runId=0, int st
 
   TTree *TGlauber;
 
-  if( !IsAuAuTrento ){
+  if( !IsInitbyTrento ){
     TGlauber = (TTree*)infileGlauber->Get("lemon");
   }
-  else if( IsAuAuTrento ){
+  else if( IsInitbyTrento ){
 	TGlauber = (TTree*)infileGlauber->Get("TTrento");
   }
 
   TGlauber->SetBranchAddress("npart",&Gnpart);
+  TGlauber->SetBranchAddress("ncoll",&Gncoll);
   TGlauber->SetBranchAddress("b",&b);
 
-  if( !IsAuAuTrento ){
-  TGlauber->SetBranchAddress("ncoll",&Gncoll);
+  if( !IsInitbyTrento ){
   TGlauber->SetBranchAddress("eccgaus",eccgaus);
   TGlauber->SetBranchAddress("eccpoint",eccpoint);
   TGlauber->SetBranchAddress("xproj",xproj);
@@ -383,21 +496,23 @@ void makeUpsTree( string Collision_system, int kInitPos = 1, int runId=0, int st
   }
 
   //QGP T profile
-  TH2D *hTHydro[1000];
+  TH2D *hTHydro[10000];
   TGraphErrors *gTHydro[nrun];
   TF1 *fT2[nrun];
-  double timeHydro[nrun][1000] = {0.0}; 
-  float errTHydro[nrun][1000] = {0.0};
+  double timeHydro[nrun][10000] = {0.0}; 
+  float errTHydro[nrun][10000] = {0.0};
   float freezeT[nrun];
 
   TProfile *hprofRAA_Npart = new TProfile("hprofRAA_Npart","",40,0,400);
   TProfile *hprofRAA_pT = new TProfile("hprofRAA_pT","",100,0,20);
-
+  
   TProfile *hprofRAA_Npart_rl[nstates];
   TProfile *hprofRAA_mult_rl[nstates];
   TProfile *hprofRAA_multST_rl[nstates];
   TProfile *hprofRAA_pT_rl[nstates];
 
+  TProfile *hprofST = new TProfile("hprofST","",400,0,400);
+  TProfile *hprofHydT = new TProfile("hprofHydroT","",400,0,400);
   TGraphErrors* gGdiss[nstates][100];
   for(int i=0;i<21;i++){
     gGdiss[0][i] = (TGraphErrors*)gGdiss1S[i]->Clone();
@@ -466,6 +581,9 @@ void makeUpsTree( string Collision_system, int kInitPos = 1, int runId=0, int st
     outFileName += "_PreResOn";
   if( studyBIT&4 )
     outFileName += "_CentSel";
+  if( studyBIT&8 )
+    outFileName += "_CCbarStudy";
+
 
   outfile = new TFile(Form("./%s.root",outFileName.c_str()), "recreate");
 
@@ -509,12 +627,17 @@ void makeUpsTree( string Collision_system, int kInitPos = 1, int runId=0, int st
   tree->Branch("eccpoint",eccpoint_,Form("eccpoint[%d]/F",Necc));
 
   //Initial pT distribution from JJS
-  TF1 *fInitialUpsilon = new TF1("fInitialUpsilon",fTsallis_v2,0,30,4);
-  fInitialUpsilon -> SetParameters(  1.06450e+00 ,  7.97649e-01 , 100, const_mY[0] );
-  if( Collision_system.find("AuAu")  != string::npos ){
+  TF1 *fInitialUpsilon;
+  if( Collision_system.find("AuAu") == string::npos ){
+    fInitialUpsilon = new TF1("fInitialUpsilon",fTsallis_v2,0,30,4);
+    fInitialUpsilon -> SetParameters(  1.06450e+00 ,  7.97649e-01 , 100, const_mY[0] );
+  } else if( Collision_system.find("AuAu") != string::npos ){
     fInitialUpsilon = new TF1("fInitPtAuAu",fInitPtAuAu, 0, 30, 2);
     fInitialUpsilon->SetParameters( 0.4, const_slope_forAuAuPt[0] );
   }
+
+  TFile* filePtJpsi200GeV = new TFile("/alice/data/junleekim/SHINCHON/input/outfile_Jpsi_fit_func.root","read");
+  TF1* fPtJpsi200GeV = (TF1*)filePtJpsi200GeV->Get("fit_jpsi_pt_pp200");
 
   //Glauber smearing function  
   TF2* smearing_function = new TF2("smear_tf2", "TMath::Exp(-(x*x+y*y)/(2.*[0]*[0]))/(2*TMath::Pi()*[0]*[0])", -100*sigs, 100*sigs, -100*sigs, 100*sigs);
@@ -535,6 +658,7 @@ void makeUpsTree( string Collision_system, int kInitPos = 1, int runId=0, int st
   for (int irun=run_i; irun<run_f; irun++){
     gRandom->SetSeed( irun );
     TGlauber->GetEntry(irun);
+
     if( studyBIT&4 && Gnpart<37 ) continue;  //60% selection
 
     hMult = (TH1D*)fMultOut->Get(Form("hMultDist_%d_0",irun));
@@ -562,11 +686,16 @@ void makeUpsTree( string Collision_system, int kInitPos = 1, int runId=0, int st
       infileHydro = new TFile(Form("/alice/data/junleekim/SHINCHON/superSONIC_profile_%s_8160GeV_fine/superSONIC_profile_%s_8160GeV_fine_event%05d.root",Collision_system.c_str(),Collision_system.c_str(),irun),"read");
     } else if( Collision_system.find("AuAu") != string::npos ){
 	  infileHydro = new TFile(Form("/alice/data/junleekim/SHINCHON/superSONIC_profile_%s_200GeV_fine/superSONIC_profile_%s_200GeV_fine_event%05d.root",Collision_system.c_str(),Collision_system.c_str(),irun),"read");
-    } else{
+    } else if( Collision_system.find("PbPb") != string::npos ){
+	  infileHydro = new TFile(Form("/alice/data/junleekim/SHINCHON/superSONIC_profile_%s_5020GeV_fine/superSONIC_profile_%s_5020GeV_fine_event%05d.root",Collision_system.c_str(),Collision_system.c_str(),irun),"read");
+	} else{
 
 	}
     TH1D *htimeHydro = (TH1D*)infileHydro->Get("Time");
     int ntimeHydro = (int)htimeHydro->GetEntries();
+    hprofHydT->Fill( Gnpart, htimeHydro->GetBinContent(ntimeHydro) );
+
+    cout << "hydro time: " << ntimeHydro << ", " << htimeHydro->GetBinContent(ntimeHydro) << endl;
 
     //Glauber info
     Npart_ = Gnpart;
@@ -574,7 +703,7 @@ void makeUpsTree( string Collision_system, int kInitPos = 1, int runId=0, int st
     b_ = b;
     for(int iecc=0;iecc<Necc;iecc++){eccgaus_[iecc] = eccgaus[iecc]; eccpoint_[iecc] = eccpoint[iecc];}
     TH2D* hGlauber;
-	if( IsAuAuTrento ){
+	if( IsInitbyTrento ){
 	  hGlauber = (TH2D*)infileGlauber->Get(Form("h2d_event%d",irun));
 	}
 	else{
@@ -597,16 +726,22 @@ void makeUpsTree( string Collision_system, int kInitPos = 1, int runId=0, int st
     } else if( Collision_system.find("trento") != string::npos ){
       if( Collision_system.find("pPb") != string::npos ){
 		if( Collision_system.find("p0") != string::npos ){
-		  fGlauber.open(Form("/alice/data/shlim/SONIC/Trento_pPb_8160GeV_p0/event%d.dat",irun));
+		  fGlauber.open(Form("/alice/data/junleekim/SHINCHON/Trento_pPb_8160GeV_p0/event%d.dat",irun));
 		} else if( Collision_system.find("p1") != string::npos ){
-		  fGlauber.open(Form("/alice/data/shlim/SONIC/Trento_pPb_8160GeV_p1/event%d.dat",irun));
+		  fGlauber.open(Form("/alice/data/junleekim/SHINCHON/Trento_pPb_8160GeV_p1/event%d.dat",irun));
 		}
       } else if( Collision_system.find("AuAu") != string::npos ){
 		if( Collision_system.find("p0") != string::npos ){
-		  fGlauber.open(Form("/alice/data/shlim/SONIC/Trento_AuAu_200GeV_p0/event%d_9994.dat",irun));
+		  fGlauber.open(Form("/alice/data/junleekim/SHINCHON/Trento_AuAu_200GeV_p0/event%d_9974.dat",irun));
 		} else if( Collision_system.find("p1") != string::npos ){
-		  fGlauber.open(Form("/alice/data/shlim/SONIC/Trento_AuAu_200GeV_p1/event%d_9993.dat",irun));
+		  fGlauber.open(Form("/alice/data/junleekim/SHINCHON/Trento_AuAu_200GeV_p1/event%d_9993.dat",irun));
 		}
+	  } else if( Collision_system.find("PbPb") != string::npos ){
+		if( Collision_system.find("p0") != string::npos ){
+          fGlauber.open(Form("/alice/data/junleekim/SHINCHON/Trento_PbPb_5020GeV_p0/event%d_9992.dat",irun));
+        } else if( Collision_system.find("p1") != string::npos ){
+          fGlauber.open(Form("/alice/data/junleekim/SHINCHON/Trento_PbPb_5020GeV_p1/event%d_9991.dat",irun));
+        }
 	  }
     }
 
@@ -659,6 +794,12 @@ void makeUpsTree( string Collision_system, int kInitPos = 1, int runId=0, int st
     sTsq = varXw*varYw - varXYw*varXYw;
     sT = sTsq>=0 ? TMath::Pi()*sqrt( sTsq ) : -1;
 
+    hprofST->Fill( Npart_, sT );
+
+	cout << "sum: " << sum << endl;
+	cout << meanX << ", " << meanY << endl;
+	cout << Npart_ << ", " << sT << endl;
+
     //Load histograms
     for (int it=0; it<ntimeHydro; it++){
       hTHydro[it] = (TH2D*)infileHydro->Get(Form("T_%d",it));
@@ -692,9 +833,6 @@ void makeUpsTree( string Collision_system, int kInitPos = 1, int runId=0, int st
     hist_glauber_fine[irun-run_i] = new TH2D(Form("hist_glauber_fineBins_irun%d",irun),";x;y",nSliceGlb, -max_x, max_x, nSliceGlb, -max_x, max_x);
     double sumSinGlb = 0; double sumCosGlb=0;
 
-	if( IsAuAuTrento ){
-		Gncoll = (int)(Np2Nc(Gnpart));
-	}
     if(!(Gncoll>0)){cout << "No Ncoll event!! " << endl; continue;}
     for(int isly=0; isly<nSliceGlb;isly++){
       for(int islx = 0; islx<nSliceGlb;islx++){
@@ -764,6 +902,7 @@ void makeUpsTree( string Collision_system, int kInitPos = 1, int runId=0, int st
 
     for(int s=0;s<nstates;s++){
       for (int iY=0; iY<nY; iY++){
+        if( studyBIT&8 && s==2 ) continue;
         //Momentum
 	if( Collision_system.find("AuAu") == string::npos ){
 	  fInitialUpsilon->SetParameters( 1.06450e+00 ,  7.97649e-01 , 100, const_mY[s] );
@@ -771,7 +910,10 @@ void makeUpsTree( string Collision_system, int kInitPos = 1, int runId=0, int st
     	  fInitialUpsilon->SetParameters( 0.4, const_slope_forAuAuPt[s] );
 	}
 
-        double pT = fInitialUpsilon->GetRandom();
+    double pT = fInitialUpsilon->GetRandom();
+	if( studyBIT&8 ){
+		pT = fPtJpsi200GeV->GetRandom();
+	}
         double phi = (gRandom->Rndm()-0.5)*TMath::TwoPi(); 
         double px = pT*cos(phi);
         double py = pT*sin(phi);
@@ -821,7 +963,7 @@ void makeUpsTree( string Collision_system, int kInitPos = 1, int runId=0, int st
 			float dt = 0.3 - tau_form;
             modF = exp(-(dt)*GdissPre/const_hbarc);
             if( exp(-(dt)*GdissPre/const_hbarc) < gRandom->Rndm() ) det_flg = 0.0;
-          } else{
+          } else if(TPre<Tf){
             modF = 1.0;
             nFO++;
           }
@@ -876,8 +1018,12 @@ void makeUpsTree( string Collision_system, int kInitPos = 1, int runId=0, int st
             Gdiss = Gdiss0 + (Gdiss1 - Gdiss0)*(pT - pTbin*2)/2.0;
 		  }
 
+          if( studyBIT&8 ){
+            Gdiss = estimateTW(pT, (THydro0+THydro1)/2., beneCC[s]);
+          }
+
 		  if( bPreRES && timeHydro[irun-run_i][it]<tau_form ){
-			Gdiss *= timeHydro[irun-run_i][it]/tau_form;
+			Gdiss *= pow( timeHydro[irun-run_i][it]/tau_form, 2 );
 		  }
 
           modF *= exp(-(dt)*Gdiss/const_hbarc);
@@ -917,8 +1063,10 @@ void makeUpsTree( string Collision_system, int kInitPos = 1, int runId=0, int st
 */
 
       	hprofRAA_Npart_rl[s]->Fill( Npart_, det_flg );
-      	hprofRAA_mult_rl[s]->Fill( hMult->GetMean(), det_flg );
-      	hprofRAA_multST_rl[s]->Fill( hMult->GetMean()/sT, det_flg );
+        if( hMult ){
+	      	hprofRAA_mult_rl[s]->Fill( hMult->GetMean(), det_flg );
+	      	hprofRAA_multST_rl[s]->Fill( hMult->GetMean()/sT, det_flg );
+	}
       	hprofRAA_pT_rl[s]->Fill( pT, det_flg );
 
       	if ( b2D ){
@@ -989,7 +1137,7 @@ void makeUpsTree( string Collision_system, int kInitPos = 1, int runId=0, int st
     infileHydro->Close();
     delete infileHydro;
 
-	if( !IsAuAuTrento )
+	if( !IsInitbyTrento )
       tree->Fill();
 
     outfile->cd();
@@ -1081,6 +1229,8 @@ void makeUpsTree( string Collision_system, int kInitPos = 1, int runId=0, int st
       hphi_initMom[s]->Write();
       hphi_finalMom[s]->Write();
     }
+    hprofST->Write();
+    hprofHydT->Write();
 
     if ( b2D ){
       for (int irun=run_i; irun<run_f; irun++){
@@ -1089,7 +1239,7 @@ void makeUpsTree( string Collision_system, int kInitPos = 1, int runId=0, int st
         hPosInit[irun-run_i]->Write();
       }
     }
-	if( !IsAuAuTrento )
+	if( !IsInitbyTrento )
       tree->Write();
   }
   return;
